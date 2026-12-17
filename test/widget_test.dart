@@ -1,30 +1,90 @@
-// This is a basic Flutter widget test.
-//
-// To perform an interaction with a widget in your test, use the WidgetTester
-// utility in the flutter_test package. For example, you can send tap and scroll
-// gestures. You can also use WidgetTester to find child widgets in the widget
-// tree, read text, and verify that the values of widget properties are correct.
-
+import 'package:camera/camera.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import 'package:speak_cam/main.dart';
+import 'package:speak_cam/app/app.dart';
+import 'package:speak_cam/features/camera/services/camera_service.dart';
 
 void main() {
-  testWidgets('Counter increments smoke test', (WidgetTester tester) async {
-    // Build our app and trigger a frame.
-    await tester.pumpWidget(const MyApp());
-
-    // Verify that our counter starts at 0.
-    expect(find.text('0'), findsOneWidget);
-    expect(find.text('1'), findsNothing);
-
-    // Tap the '+' icon and trigger a frame.
-    await tester.tap(find.byIcon(Icons.add));
+  testWidgets('Camera screen shows placeholder and switches cameras', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(SpeakCamApp(cameraService: _FakeCameraService()));
     await tester.pump();
 
-    // Verify that our counter has incremented.
-    expect(find.text('0'), findsNothing);
-    expect(find.text('1'), findsOneWidget);
+    expect(find.text('SpeakCam'), findsOneWidget);
+    expect(find.text('Back camera'), findsOneWidget);
+    expect(find.text('Camera preview'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Switch camera'));
+    await tester.pump();
+
+    expect(find.text('Front camera'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Capture'));
+    await tester.pump();
+
+    expect(find.text('Capture tapped 1'), findsOneWidget);
   });
+
+  testWidgets('A camera failure does not change the selected camera', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      SpeakCamApp(cameraService: _FakeCameraService(throwOnSwitch: true)),
+    );
+    await tester.pump();
+
+    await tester.tap(find.byTooltip('Switch camera'));
+    await tester.pump();
+
+    expect(find.text('Back camera'), findsOneWidget);
+    expect(find.text('Front camera'), findsNothing);
+  });
+
+  testWidgets('Camera screen shows an error when opening the camera fails', (
+    WidgetTester tester,
+  ) async {
+    await tester.pumpWidget(
+      SpeakCamApp(
+        cameraService: _FakeCameraService(
+          initializeError: Exception('Camera permission is required'),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    expect(find.text('Exception: Camera permission is required'), findsOneWidget);
+    expect(find.text('Try again'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+}
+
+class _FakeCameraService implements CameraService {
+  _FakeCameraService({this.throwOnSwitch = false, this.initializeError});
+
+  final bool throwOnSwitch;
+  final Object? initializeError;
+
+  @override
+  CameraController? get controller => null;
+
+  @override
+  Future<void> initialize() async {
+    if (initializeError != null) {
+      throw initializeError!;
+    }
+  }
+
+  @override
+  Future<void> switchCamera() async {
+    if (throwOnSwitch) {
+      throw Exception('switch failed');
+    }
+  }
+
+  @override
+  Future<void> capturePhoto() async {}
+
+  @override
+  Future<void> dispose() async {}
 }
