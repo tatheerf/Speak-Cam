@@ -2,11 +2,18 @@ import 'package:camera/camera.dart';
 import 'package:flutter/widgets.dart';
 import 'package:speak_cam/features/camera/services/camera_service.dart';
 
-
 class CameraServiceImpl implements CameraService {
+  static const List<FlashMode> _flashCandidates = [
+    FlashMode.off,
+    FlashMode.auto,
+    FlashMode.always,
+  ];
+
   CameraController? _controller;
   List<CameraDescription> _cameras = const [];
   CameraDescription? _selected;
+  List<FlashMode> _supportedFlashModes = const [];
+  FlashMode _flashMode = FlashMode.off;
   XFile? _lastPhoto;
   Future<void> _tail = Future<void>.value();
   var _disposed = false;
@@ -14,6 +21,13 @@ class CameraServiceImpl implements CameraService {
   /// The active controller. The screen passes this to [CameraPreview].
   @override
   CameraController? get controller => _controller;
+
+  @override
+  List<FlashMode> get supportedFlashModes =>
+      List.unmodifiable(_supportedFlashModes);
+
+  @override
+  FlashMode get flashMode => _flashMode;
 
   /// The photo from the latest successful [capturePhoto], saved in a temp file.
   XFile? get lastPhoto => _lastPhoto;
@@ -28,8 +42,7 @@ class CameraServiceImpl implements CameraService {
         return;
       }
       await _loadCameras();
-      final camera =
-          _cameraWith(CameraLensDirection.back) ?? _cameras.first;
+      final camera = _cameraWith(CameraLensDirection.back) ?? _cameras.first;
       await _open(camera);
     });
   }
@@ -69,8 +82,28 @@ class CameraServiceImpl implements CameraService {
   }
 
   @override
-  Future<void> capturePhoto() {
+  Future<void> setFlashMode(FlashMode mode) {
     return _run(() async {
+      _ensureOpen();
+      final active = _controller;
+      if (active == null || !active.value.isInitialized) {
+        throw CameraException('camera_not_ready', 'The camera is not ready.');
+      }
+      if (!_supportedFlashModes.contains(mode)) {
+        throw CameraException(
+          'flash_unsupported',
+          'This camera does not support that flash mode.',
+        );
+      }
+      await _applyFlash(active, mode);
+      _flashMode = mode;
+    });
+  }
+
+  @override
+  Future<XFile> capturePhoto() {
+    late XFile photo;
+    final done = _run(() async {
       _ensureOpen();
       final active = _controller;
       if (active == null || !active.value.isInitialized) {
@@ -80,13 +113,15 @@ class CameraServiceImpl implements CameraService {
         );
       }
       try {
-        _lastPhoto = await active.takePicture();
+        photo = await active.takePicture();
+        _lastPhoto = photo;
       } on CameraException {
         rethrow;
       } catch (error) {
         throw CameraException('capture_failed', error.toString());
       }
     });
+    return done.then((_) => photo);
   }
 
   @override
@@ -151,6 +186,47 @@ class CameraServiceImpl implements CameraService {
     }
     _controller = next;
     _selected = camera;
+    _supportedFlashModes = await _detectFlashModes(next);
+    if (_disposed) {
+      await next.dispose();
+      _controller = null;
+      return;
+    }
+    if (!_supportedFlashModes.contains(_flashMode)) {
+      _flashMode = _supportedFlashModes.isNotEmpty
+          ? _supportedFlashModes.first
+          : FlashMode.off;
+    }
+    if (_supportedFlashModes.contains(_flashMode)) {
+      await _applyFlash(next, _flashMode);
+    }
+  }
+
+  /// Tries Off, Auto, and On. A [CameraException] means that mode is unavailable.
+  Future<List<FlashMode>> _detectFlashModes(CameraController controller) async {
+    final supported = <FlashMode>[];
+    for (final mode in _flashCandidates) {
+      if (_disposed) {
+        return supported;
+      }
+      try {
+        await controller.setFlashMode(mode);
+        supported.add(mode);
+      } on CameraException {
+        // This lens does not support the mode, often true of the front camera.
+      }
+    }
+    return supported;
+  }
+
+  Future<void> _applyFlash(CameraController controller, FlashMode mode) async {
+    try {
+      await controller.setFlashMode(mode);
+    } on CameraException {
+      rethrow;
+    } catch (error) {
+      throw CameraException('flash_failed', error.toString());
+    }
   }
 
   CameraDescription? _cameraWith(CameraLensDirection direction) {
